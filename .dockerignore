@@ -1,0 +1,19 @@
+# Dependencies & build output
+node_modules
+dist
+
+# Git & CI metadata
+.git
+.gitignore
+.github
+
+# Local environment & logs
+.env
+.env.*
+*.log
+npm-debug.log*
+.DS_Store
+
+# Documentation & infra configs
+README.md
+nginx
