@@ -1,0 +1,133 @@
+# ==============================================================================
+# Module 5-6: End-to-End CI/CD (Docker + GHCR + SSH + Nginx)
+# ==============================================================================
+# Demonstrates:
+#   - Job 1 (`test`): CI quality gate (lint, typecheck, unit tests)
+#   - Job 2 (`build-and-push`): Builds multi-stage Docker image and pushes to
+#     GitHub Container Registry (ghcr.io) with `:latest` and `:<sha>` tags
+#   - Job 3 (`deploy`): Connects to a Linux host via SSH (`appleboy/ssh-action`),
+#     pulls the image, replaces the running container bound to 127.0.0.1:3000
+#     (behind Nginx), and prunes dangling images
+# ==============================================================================
+
+name: 03 - Docker GHCR & SSH CD
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  CONTAINER_NAME: github-actions-cicd-lab
+
+jobs:
+  test:
+    name: Test & Validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run linter
+        run: npm run lint
+
+      - name: Run TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run unit tests
+        run: npm test
+
+  build-and-push:
+    name: Build & Push Docker Image (GHCR)
+    needs: [test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_name: ${{ steps.meta.outputs.image_name }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Normalize lowercase GHCR image name
+        id: meta
+        run: |
+          IMAGE_NAME="${REGISTRY}/$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
+          echo "image_name=${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image_name }}:latest
+            ${{ steps.meta.outputs.image_name }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy via SSH
+    needs: [build-and-push]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Deploy container to server
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          IMAGE_NAME: ${{ needs.build-and-push.outputs.image_name }}
+          CONTAINER_NAME: ${{ env.CONTAINER_NAME }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          envs: IMAGE_NAME,CONTAINER_NAME,GHCR_USER,GHCR_TOKEN
+          script: |
+            set -e
+
+            echo "Logging into ghcr.io..."
+            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+
+            echo "Pulling latest image: ${IMAGE_NAME}:latest"
+            docker pull "${IMAGE_NAME}:latest"
+
+            echo "Stopping and removing existing container (if any)..."
+            docker stop "$CONTAINER_NAME" || true
+            docker rm "$CONTAINER_NAME" || true
+
+            echo "Starting new container bound to 127.0.0.1:3000..."
+            docker run -d \
+              --name "$CONTAINER_NAME" \
+              --restart unless-stopped \
+              -p 127.0.0.1:3000:3000 \
+              "${IMAGE_NAME}:latest"
+
+            echo "Pruning dangling images..."
+            docker image prune -f
+
+            echo "Deployment complete."
