@@ -106,6 +106,7 @@ Each job runs on its own clean runner—files created in one job do not exist in
 - **Dual Tagging:** Pushes both `:latest` (for rolling deployment) and `:${{ github.sha }}` (for immutable traceability and rollbacks) to `ghcr.io/<owner>/<repo>`.
 
 ### Module 6: SSH + Nginx Continuous Deployment (`03-docker-ghcr-nginx-cd.yml` & `nginx/default.conf`)
+- **Manual Deploy Gate (`workflow_dispatch`):** By default, the `deploy` job is gated with `if: github.event_name == 'workflow_dispatch'`. This lets `test` and `build-and-push` run automatically on every push to `main` without failing with `Error: missing server host` before `SERVER_HOST`, `SERVER_USER`, and `SSH_PRIVATE_KEY` secrets are configured. Trigger a deployment manually from the **Actions** tab once your server secrets are in place (or remove the `if:` condition for automatic deployment on every push).
 - **Automated Deployment:** After `build-and-push` succeeds, the `deploy` job connects to the target Linux host via `appleboy/ssh-action@v1.0.3`.
 - **Safe Container Replacement:**
   1. Authenticates to `ghcr.io` using `GITHUB_TOKEN` (works for both public and private packages).

@@ -90,6 +90,7 @@ jobs:
   deploy:
     name: Deploy via SSH
     needs: [build-and-push]
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: read
